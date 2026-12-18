@@ -16,6 +16,8 @@ spec_rescomp(
   ressupply = ressupply_chemostat(0.03, 1),
   params = list(),
   events = list(),
+  transitions = NULL,
+  transition_type = c("density", "growth"),
   totaltime = 1000,
   cinit = 10,
   rinit = 1,
@@ -54,6 +56,17 @@ while other objects are passed directly.}
 \item{events}{A list of objects of class \code{rescomp_event_schedule}, specifying events that
 instantaneously change consumer or resource densities.}
 
+\item{transitions}{Optional numeric matrix or \code{rescomp_coefs_matrix} with
+\code{spnum} rows and \code{spnum} columns, specifying transitions between
+consumer classes (e.g. mutation or phenotypic switching). Element
+\verb{[i, j]} gives the transition from consumer \code{i} to consumer \code{j}. All
+elements must be non-negative and the diagonal must be zero. If \code{NULL}
+(the default), there are no transitions. May depend on time-varying
+parameters (see \code{params}), e.g. via \code{rescomp_coefs_lerp()}.}
+
+\item{transition_type}{Character vector of length 1, either \code{"density"} or
+\code{"growth"}, specifying how \code{transitions} is interpreted. See Details.}
+
 \item{totaltime}{Numeric vector of length 1: the total simulation time.}
 
 \item{cinit}{Numeric vector of length 1 or length \code{spnum} specifying
@@ -76,6 +89,23 @@ Only one of \code{efficiency} and \code{quota} should be specified. Specifying b
 The default, if neither is specified, is to use \code{quota}.
 If using \code{quota}, the functional responses are taken to give per capita growth rates.
 If using \code{efficiency}, the functional responses are taken to give attack rates.
+
+If \code{transitions} is specified, consumers move between classes in one of
+two ways, depending on \code{transition_type}:
+\itemize{
+\item \code{"density"}: the flow from consumer \code{i} to consumer \code{j} is
+\code{transitions[i, j] * N[i]}, so the elements of \code{transitions} are
+per-capita transition rates (e.g. phenotypic switching).
+\item \code{"growth"}: the flow from consumer \code{i} to consumer \code{j} is
+\code{transitions[i, j] * B[i]}, where \code{B[i]} is the total birth rate (gross,
+not net, growth rate) of consumer \code{i}. The elements of \code{transitions} are
+then the probabilities that an offspring of a parent of class \code{i} is
+born as class \code{j} (e.g. mutation), so each row must sum to at most 1.
+Resource consumption is unaffected by transitions.
+}
+
+In both cases, transitions only redistribute individuals between consumer
+classes and do not change total consumer density.
 }
 \examples{
 # Using default parameters.
@@ -125,4 +155,19 @@ m4 <- spec_rescomp(
   totaltime = 500
 )
 plot_rescomp(sim_rescomp(m4))
+
+# Mutation from a wild type (consumer 1) to a fitter mutant (consumer 2)
+# occurring at birth, with probability 1e-4 per birth.
+m5 <- spec_rescomp(
+  spnum = 2,
+  funcresp = funcresp_type1(crmatrix(0.1, 0.2)),
+  transitions = crmatrix(
+    0, 1e-4,
+    0, 0
+  ),
+  transition_type = "growth",
+  cinit = c(10, 0),
+  totaltime = 500
+)
+plot_rescomp(sim_rescomp(m5))
 }

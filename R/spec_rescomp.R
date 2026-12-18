@@ -22,6 +22,15 @@
 #'     while other objects are passed directly.
 #' @param events A list of objects of class `rescomp_event_schedule`, specifying events that
 #'     instantaneously change consumer or resource densities.
+#' @param transitions Optional numeric matrix or `rescomp_coefs_matrix` with
+#'     `spnum` rows and `spnum` columns, specifying transitions between
+#'     consumer classes (e.g. mutation or phenotypic switching). Element
+#'     `[i, j]` gives the transition from consumer `i` to consumer `j`. All
+#'     elements must be non-negative and the diagonal must be zero. If `NULL`
+#'     (the default), there are no transitions. May depend on time-varying
+#'     parameters (see `params`), e.g. via `rescomp_coefs_lerp()`.
+#' @param transition_type Character vector of length 1, either `"density"` or
+#'     `"growth"`, specifying how `transitions` is interpreted. See Details.
 #' @param totaltime Numeric vector of length 1: the total simulation time.
 #' @param cinit Numeric vector of length 1 or length `spnum` specifying
 #'     initial consumer state values (densities).
@@ -34,6 +43,21 @@
 #' The default, if neither is specified, is to use `quota`.
 #' If using `quota`, the functional responses are taken to give per capita growth rates.
 #' If using `efficiency`, the functional responses are taken to give attack rates.
+#'
+#' If `transitions` is specified, consumers move between classes in one of
+#' two ways, depending on `transition_type`:
+#' * `"density"`: the flow from consumer `i` to consumer `j` is
+#'   `transitions[i, j] * N[i]`, so the elements of `transitions` are
+#'   per-capita transition rates (e.g. phenotypic switching).
+#' * `"growth"`: the flow from consumer `i` to consumer `j` is
+#'   `transitions[i, j] * B[i]`, where `B[i]` is the total birth rate (gross,
+#'   not net, growth rate) of consumer `i`. The elements of `transitions` are
+#'   then the probabilities that an offspring of a parent of class `i` is
+#'   born as class `j` (e.g. mutation), so each row must sum to at most 1.
+#'   Resource consumption is unaffected by transitions.
+#'
+#' In both cases, transitions only redistribute individuals between consumer
+#' classes and do not change total consumer density.
 #'
 #' @return S3 object of class `rescomp`.
 #' @export
@@ -86,6 +110,21 @@
 #'   totaltime = 500
 #' )
 #' plot_rescomp(sim_rescomp(m4))
+#'
+#' # Mutation from a wild type (consumer 1) to a fitter mutant (consumer 2)
+#' # occurring at birth, with probability 1e-4 per birth.
+#' m5 <- spec_rescomp(
+#'   spnum = 2,
+#'   funcresp = funcresp_type1(crmatrix(0.1, 0.2)),
+#'   transitions = crmatrix(
+#'     0, 1e-4,
+#'     0, 0
+#'   ),
+#'   transition_type = "growth",
+#'   cinit = c(10, 0),
+#'   totaltime = 500
+#' )
+#' plot_rescomp(sim_rescomp(m5))
 spec_rescomp <- function(spnum = 1,
                          resnum = 1,
                          funcresp = funcresp_type1(crmatrix(0.1)),
@@ -96,6 +135,8 @@ spec_rescomp <- function(spnum = 1,
                          ressupply = ressupply_chemostat(0.03, 1),
                          params = list(),
                          events = list(),
+                         transitions = NULL,
+                         transition_type = c("density", "growth"),
                          totaltime = 1000,
                          cinit = 10,
                          rinit = 1,
@@ -115,6 +156,19 @@ spec_rescomp <- function(spnum = 1,
   cinit <- propagate_cnum(cinit, spnum)
   rinit <- propagate_rnum(rinit, resnum)
 
+  transition_type <- rlang::arg_match(transition_type)
+  if (!is.null(transitions)) {
+    check_coefs_matrix(transitions)
+    if (is.matrix(transitions)) {
+      check_transitions_dim(transitions, spnum)
+    }
+    transitions <- propagate_crnum(transitions, spnum, spnum)
+    # Check validity at the initial time; def_cr_ode() rechecks during simulation.
+    transitions_init <- get_coefs_matrix(transitions, get_params(params, 0))
+    check_transitions_dim(transitions_init, spnum)
+    check_transitions(transitions_init, transition_type)
+  }
+
   pars <- list(
     spnum = spnum,
     resnum = resnum,
@@ -124,6 +178,8 @@ spec_rescomp <- function(spnum = 1,
     ressupply = ressupply,
     params = params,
     events = events,
+    transitions = transitions,
+    transition_type = transition_type,
     totaltime = totaltime,
     cinit = cinit,
     rinit = rinit
